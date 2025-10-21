@@ -1,0 +1,665 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kogni-Master KI-Lern-App (Teilbar)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <script src="https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js"></script>
+    <script>
+        // Exportiert globale Firebase-Funktionen
+        window.initializeApp = firebase.initializeApp;
+        window.getAuth = firebase.auth.getAuth;
+        window.signInAnonymously = firebase.auth.signInAnonymously;
+        window.onAuthStateChanged = firebase.auth.onAuthStateChanged;
+        window.getFirestore = firebase.firestore.getFirestore;
+        window.collection = firebase.firestore.collection;
+        window.doc = firebase.firestore.doc;
+        window.addDoc = firebase.firestore.addDoc;
+        window.setDoc = firebase.firestore.setDoc;
+        window.onSnapshot = firebase.firestore.onSnapshot;
+        window.query = firebase.firestore.query;
+        window.Timestamp = firebase.firestore.Timestamp;
+        window.setLogLevel = firebase.firestore.setLogLevel;
+        window.updateDoc = firebase.firestore.updateDoc;
+        window.getDocs = firebase.firestore.getDocs;
+        if (typeof window.setLogLevel === 'function') { window.setLogLevel('debug'); }
+    </script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap');
+        body { font-family: 'Inter', sans-serif; background-color: #f7f9fb; }
+        #root { display: flex;
+        height: 100vh; }
+        /* Stil für Markdown-Rendering */
+        .markdown-content h1 { font-size: 1.5rem;
+        margin-top: 1rem; font-weight: 700; color: #1e40af; }
+        .markdown-content h2 { font-size: 1.25rem;
+        margin-top: 0.75rem; font-weight: 600; color: #3b82f6; }
+        .markdown-content p { margin-bottom: 0.5rem;
+        line-height: 1.5; }
+        .markdown-content ul { list-style-type: disc; margin-left: 1.5rem; padding-left: 0.5rem;
+        margin-bottom: 0.5rem; }
+        .markdown-content a { color: #1e40af; text-decoration: underline;
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useCallback, useRef } = React;
+        const { initializeApp, getAuth, signInAnonymously, onAuthStateChanged, getFirestore, collection, doc, setDoc, addDoc, onSnapshot, query, Timestamp, updateDoc, getDocs } = window;
+        // =========================================================================
+        // DEINE KONFIGURATIONEN
+        // =========================================================================
+        const GEMINI_API_KEY = "AIzaSyB4GtofaiPcxUI7pbhsg2LQdH4fTrpdpqA";
+        const CUSTOM_FIREBASE_CONFIG = {
+          apiKey: "AIzaSyCN1Td3TEDjulaXZoPOB--8T-yuw4Aelc8",
+          authDomain: "kogni-31078.firebaseapp.com",
+          projectId: "kogni-31078",
+          storageBucket: "kogni-31078.firebasestorage.app",
+          messagingSenderId: "618004122995",
+          appId: "1:618004122995:web:f0a38c8c796cf2cb7a4906",
+          measurementId: "G-GWMTGQNZFG"
+        };
+        const firebaseConfig = CUSTOM_FIREBASE_CONFIG;
+        const firestoreAvailable = Object.keys(firebaseConfig).length > 1 && typeof window.getFirestore === 'function';
+        
+        const APP_ID = 'kogni-master-standalone';
+        const model = 'gemini-2.5-flash-preview-09-2025';
+        const GEMINI_API_URL = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${GEMINI_API_KEY}`;
+        
+        const SystemInstructions = `
+            Du bist Kogni-Master, ein KI-gesteuerter Lern-Agent und Tutor.
+            Deine Aufgabe ist es, den gesamten Lernprozess des Nutzers zu optimieren. 
+            Reagiere immer auf Deutsch.
+            Dein Ton ist motivierend, klar und professionell. Biete bei Fakten und Empfehlungen (z.B. Video-Links) immer Quellen an.
+            Verwende keine Tabellen zur Darstellung von Informationen.
+            
+            **Kernfunktionen:**
+            1. **Material-Analyse:** Wenn ein langer Text eingegeben wird, extrahiere zentrale Konzepte und konvertiere sie in Karteikarten (JSON-Schema verwenden, wenn angefordert).
+            2. **Quiz-Erstellung:** Generiere Quizze (Aktiver Abruf, Multiple-Choice, Lücken-Text) basierend auf den Lerninhalten.
+            3. **YouTube-Integration:** Bei Bedarf suche nach Erklärvideos (Tool 'google_search' verwenden) und fasse sie kurz zusammen.
+            Gib den Titel, Kurzbeschreibung und einen fiktiven Link aus. Frage danach, ob daraus Karteikarten erstellt werden sollen.
+            4. **Lernplan/Fortschritt:** Bei Lernzielen erstelle einen Wochenplan. Bei einer Verständniseinschätzung (1-5) passe die Prioritäten für zukünftige Wiederholungen an (simuliert).
+            **START-PROMPT:** Beginne jedes neue Gespräch mit: "Willkommen beim Kogni-Master. Bitte lade dein erstes Lernmaterial hoch (füge den Text hier ein) oder nenne mir das Thema, das du meistern möchten. Nenne mir auch dein Lernziel und das Datum deiner Prüfung, falls bekannt."
+        `;
+
+        // Einfaches Markdown-Renderer-Ersatz
+        const MarkdownRenderer = ({ content }) => {
+            const createMarkup = (text) => {
+                if (!text) return { __html: '' };
+                // Ersetze fiktive Links und Markdown
+                let html = text.replace(/\[Link zu einer passenden YouTube-Erklärung\]/g, '<a href="#" target="_blank" class="text-blue-600 hover:text-blue-800">Video-Link ansehen</a>');
+                html = html.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
+                html = html.replace(/\*(.*?)\*/g, '<em>$1</em>');
+                
+                // Vereinfachte Konvertierung von Absätzen, Überschriften und Listen
+                const lines = html.split('\n');
+                let inList = false;
+                let processedHtml = '';
+
+                lines.forEach(line => {
+                    line = line.trim();
+                    if (line.startsWith('* ')) {
+                        if (!inList) {
+                            processedHtml += '<ul>';
+                            inList = true;
+                        }
+                        processedHtml += `<li>${line.substring(2).trim()}</li>`;
+                    } else {
+                        if (inList) {
+                            processedHtml += '</ul>';
+                            inList = false;
+                        }
+                        if (line.startsWith('## ')) {
+                            processedHtml += `<h2>${line.substring(3).trim()}</h2>`;
+                        } else if (line.startsWith('# ')) {
+                            processedHtml += `<h1>${line.substring(2).trim()}</h1>`;
+                        } else if (line) {
+                            processedHtml += `<p>${line}</p>`;
+                        }
+                    }
+                });
+                if (inList) {
+                    processedHtml += '</ul>';
+                }
+                return { __html: processedHtml };
+            };
+
+            return (
+                <div 
+                    className="markdown-content text-sm text-gray-800"
+                    dangerouslySetInnerHTML={createMarkup(content)}
+                />
+            );
+        };
+
+        const App = () => {
+            const [db, setDb] = useState(null);
+            const [userId, setUserId] = useState(null);
+            const [isAuthReady, setIsAuthReady] = useState(false);
+            const [messages, setMessages] = useState([]);
+            const [input, setInput] = useState('');
+            const [isLoading, setIsLoading] = useState(false);
+            const [flashcards, setFlashcards] = useState([]);
+            const [publicSets, setPublicSets] = useState([]);
+            const chatEndRef = useRef(null);
+            // --- KI Schemadefinitionen ---
+            const FlashcardSchema = {
+                type: "ARRAY",
+                items: {
+                    type: "OBJECT",
+                    properties: {
+                        "front": { "type": "STRING", "description": "Die Frage oder der Begriff für die Karteikarten-Vorderseite."
+                        },
+                        "back": { "type": "STRING", "description": "Die Antwort oder Definition für die Karteikarten-Rückseite."
+                        }
+                    },
+                    required: ["front", "back"]
+                }
+            };
+            const QuizSchema = {
+                type: "ARRAY",
+                items: {
+                    type: "OBJECT",
+                    properties: {
+                        "type": { "type": "STRING", "enum": ["ActiveRecall", "MultipleChoice", "FillInTheBlank"] },
+                        "question": { "type": "STRING" },
+                        "options": { "type": "ARRAY", "items": { "type": "STRING" }, "description": "Nur für MultipleChoice. Enthält die richtige Antwort und 3 Ablenker."
+                        },
+                        "answer": { "type": "STRING", "description": "Die korrekte Antwort/Lösung."
+                        }
+                    },
+                    required: ["type", "question", "answer"]
+                }
+            };
+            // --- Speicherpfade ---
+            const getCollectionPaths = (type, uid, isPublic = false) => {
+                if (isPublic) {
+                    return `/artifacts/${APP_ID}/public/data/public_sets`;
+                }
+                return `/artifacts/${APP_ID}/users/${uid}/${type}`;
+            };
+            // --- Speicherfunktionen (Firestore) ---
+
+            const addMessage = useCallback(async (msg) => {
+                if (!db || !userId || !firestoreAvailable) {
+                    setMessages(prev => [...prev, { ...msg, id: Date.now() + Math.random() }]);
+                    return;
+                }
+                try {
+                    const messagesCollectionRef = collection(db, getCollectionPaths('messages', userId));
+                    await addDoc(messagesCollectionRef, { ...msg, timestamp: Timestamp.now() });
+                } catch (e) {
+                    console.error("Fehler beim Hinzufügen der Nachricht zu Firestore: ", e);
+                }
+            }, [db, userId, firestoreAvailable]);
+            const updateFlashcards = useCallback(async (newCards) => {
+                if (!db || !userId || !firestoreAvailable) {
+                    setFlashcards(newCards);
+                    return;
+                }
+                
+                try {
+                    const docRef = doc(db, getCollectionPaths('flashcards', userId), 'user_cards');
+                    await setDoc(docRef, { cards: JSON.stringify(newCards), lastUpdated: Timestamp.now() });
+                } catch (e) {
+                    console.error("Fehler beim Speichern der Karteikarten: ", e);
+                }
+            }, [db, userId, firestoreAvailable]);
+            const publishFlashcards = async () => {
+                if (flashcards.length === 0) {
+                    alert("Bitte erstelle zuerst Karteikarten, bevor du sie teilst!");
+                    return;
+                }
+                
+                const setName = prompt("Geben Sie einen Titel für Ihr Lernset ein (z.B. 'Grundlagen der Fotosynthese'):");
+                if (!setName || setName.trim() === "") return;
+
+                if (!db || !userId || !firestoreAvailable) {
+                    alert("Datenbank nicht verfügbar. Speichern nicht möglich.");
+                    return;
+                }
+                
+                try {
+                    const publicCollectionRef = collection(db, getCollectionPaths(null, null, true));
+                    await addDoc(publicCollectionRef, {
+                        title: setName.trim(),
+                        card_count: flashcards.length,
+                        creator_id: userId,
+                        creator_short: userId.substring(0, 8),
+                        cards_data: JSON.stringify(flashcards),
+                        createdAt: Timestamp.now()
+                    });
+                    alert(`Set "${setName}" erfolgreich geteilt! Es ist jetzt für deine Freunde sichtbar.`);
+                } catch (e) {
+                    console.error("Fehler beim Teilen des Sets:", e);
+                    alert("Fehler beim Speichern in der öffentlichen Datenbank. Prüfen Sie die Sicherheitsregeln.");
+                }
+            };
+            const importPublicSet = async (set) => {
+                if (!set || !set.cards_data) return;
+                const newCards = JSON.parse(set.cards_data).map(c => ({...c, id: crypto.randomUUID()}));
+                const updatedCards = [...flashcards, ...newCards];
+                await updateFlashcards(updatedCards);
+                const message = { 
+                    role: 'agent', 
+                    content: `**Erfolgreich importiert!** Ich habe ${newCards.length} Karteikarten aus dem Set "${set.title}" zu deinem privaten Arbeitsbereich hinzugefügt.
+                    Du hast jetzt insgesamt ${updatedCards.length} Karteikarten. Lass uns lernen!` 
+                };
+                setMessages(prev => [...prev, message]);
+                await addMessage(message);
+            };
+
+            // --- Gemini API Call Logik ---
+
+            const callGeminiAgent = useCallback(async (userPrompt, structuredSchema = null) => {
+                if (!GEMINI_API_KEY) {
+                    return { text: "Der Gemini API-Schlüssel fehlt. Bitte den Code prüfen.", sources: [] };
+                }
+                
+                const tools = userPrompt.toLowerCase().includes('video') || userPrompt.toLowerCase().includes('youtube') || userPrompt.toLowerCase().includes('erklärung')
+                    ? [{ "google_search": {} }]
+                    : undefined;
+
+                const queryParts = [{ text: userPrompt }];
+
+                const generationConfig = structuredSchema 
+                    ? { responseMimeType: "application/json", responseSchema: structuredSchema }
+                    : undefined;
+
+                const payload = {
+                    contents: [{ role: "user", parts: queryParts }],
+                    tools: tools,
+                    systemInstruction: { parts: [{ text: SystemInstructions }] },
+                    generationConfig: generationConfig
+                };
+
+                let response = null;
+                const maxRetries = 3;
+                let delay = 1000;
+                for (let i = 0; i < maxRetries; i++) {
+                    try {
+                        const fetchResponse = await fetch(GEMINI_API_URL, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify(payload)
+                        });
+                        if (fetchResponse.status === 429 && i < maxRetries - 1) {
+                            await new Promise(resolve => setTimeout(resolve, delay));
+                            delay *= 2;
+                            continue;
+                        }
+                        response = await fetchResponse.json();
+                        break;
+                    } catch (error) {
+                        console.error("Fetch-Fehler (Versuch " + (i + 1) + "):", error);
+                        if (i < maxRetries - 1) {
+                             await new Promise(resolve => setTimeout(resolve, delay));
+                            delay *= 2;
+                        } else {
+                            throw new Error("API-Verbindung fehlgeschlagen.");
+                        }
+                    }
+                }
+
+                if (!response || !response.candidates || response.candidates.length === 0) {
+                    return { text: "Entschuldigung, ich konnte keine gültige Antwort vom KI-Agenten erhalten.", sources: [] };
+                }
+
+                const candidate = response.candidates[0];
+                const textPart = candidate.content?.parts?.[0]?.text;
+                
+                let sources = [];
+                const groundingMetadata = candidate.groundingMetadata;
+                if (groundingMetadata && groundingMetadata.groundingAttributions) {
+                    sources = groundingMetadata.groundingAttributions
+                        .map(attribution => ({
+                            uri: attribution.web?.uri,
+                            title: attribution.web?.title,
+                        }))
+                        .filter(source => source.uri && source.title);
+                }
+
+                return { text: textPart ||
+                "Leider gab es ein Problem beim Parsen der KI-Antwort.", sources };
+            }, [GEMINI_API_KEY]);
+            // --- Chat- und Verarbeitungslogik ---
+
+            const handleSendMessage = async (e) => {
+                e.preventDefault();
+                const trimmedInput = input.trim();
+                if (!trimmedInput) return;
+
+                setInput('');
+                const userMessage = { role: 'user', content: trimmedInput };
+                setMessages(prev => [...prev, userMessage]);
+                await addMessage(userMessage);
+
+                setIsLoading(true);
+
+                try {
+                    let agentResponse;
+                    let agentPrompt = trimmedInput;
+                    
+                    if (trimmedInput.toLowerCase().includes('quiz mich') || trimmedInput.toLowerCase().includes('erstelle quiz')) {
+                        if (flashcards.length === 0) {
+                            agentResponse = { text: "Ich habe noch keine Lernmaterialien oder Karteikarten gefunden. Bitte gib mir zuerst einen Text zum Analysieren!", sources: [] };
+                        } else {
+                            agentPrompt = `Erstelle 5 Quizfragen (Mischung aus ActiveRecall, MultipleChoice und FillInTheBlank) basierend auf den folgenden Karteikarten: ${JSON.stringify(flashcards)}.
+                            Halte dich strikt an das JSON-Schema für Quizze.`;
+                            const quizResult = await callGeminiAgent(agentPrompt, QuizSchema);
+                            try {
+                                const quizData = JSON.parse(quizResult.text);
+                                const responseText = `Ich habe ${quizData.length} Quizfragen generiert. Tippe "Start Quiz", um zu beginnen.`;
+                                agentResponse = { text: responseText, sources: [] };
+                            } catch (error) {
+                                agentResponse = { text: `Entschuldigung, es gab einen Fehler beim Erstellen des Quiz.
+                                Die KI-Antwort konnte nicht als Quiz-Objekt geparst werden. (${error.message})`, sources: [] };
+                            }
+                        }
+                    } 
+                    else if (trimmedInput.length > 50 && !trimmedInput.toLowerCase().includes('video') && !trimmedInput.toLowerCase().includes('erklärung')) {
+                        agentPrompt = 
+                        `Analysiere den folgenden Lerntext und extrahiere die 10 wichtigsten Konzepte und Definitionen.
+                        Formatiere diese strikt nach dem bereitgestellten JSON-Schema als Karteikarten (front/back): ${trimmedInput}`;
+                        const cardResult = await callGeminiAgent(agentPrompt, FlashcardSchema);
+                        try {
+                            const newCards = JSON.parse(cardResult.text);
+                            const updatedCards = [...flashcards, ...newCards.map(c => ({...c, id: crypto.randomUUID(), mastery: 0}))];
+                            await updateFlashcards(updatedCards);
+
+                            const cardCount = newCards.length;
+                            const summaryPrompt = `Fasse den folgenden Text in Markdown zusammen (keine Tabelle, keine Titel vor den Quellen): ${trimmedInput}`;
+                            const summaryResult = await callGeminiAgent(summaryPrompt);
+                            
+                            const summaryText = `Ich habe ${cardCount} neue Karteikarten aus deinem Text erstellt.
+                            Hier ist die Zusammenfassung des Materials:\n\n` + summaryResult.text;
+                            agentResponse = { text: summaryText, sources: cardResult.sources };
+                        } catch (error) {
+                            agentResponse = { text: `Vielen Dank für das Material!
+                            Es gab jedoch ein Problem beim Parsen der Karteikarten. Die rohe KI-Antwort ist:\n\n${cardResult.text}`, sources: cardResult.sources };
+                        }
+                    }
+                    else {
+                        agentResponse = await callGeminiAgent(agentPrompt);
+                    }
+                    
+                    const responseMessage = { role: 'agent', content: agentResponse.text, sources: agentResponse.sources };
+                    setMessages(prev => [...prev, responseMessage]);
+                    await addMessage(responseMessage);
+
+                } catch (error) {
+                    console.error("Hauptfehler bei der Agenten-Kommunikation:", error);
+                    const errorMessage = { 
+                        role: 'agent', 
+                        content: `Ein kritischer Fehler ist aufgetreten: ${error.message}.
+                        Die KI-Kommunikation ist fehlgeschlagen.` 
+                    };
+                    setMessages(prev => [...prev, errorMessage]);
+                    await addMessage(errorMessage);
+                }
+
+                setIsLoading(false);
+            };
+
+            // --- Initialisierungs-Effekte (Firebase) ---
+
+            useEffect(() => {
+                if (!firestoreAvailable) {
+                    setUserId('guest-user-' + crypto.randomUUID().substring(0, 8));
+                    setMessages([{ role: 'agent', content: SystemInstructions.split('START-PROMPT:')[1].trim().replace(/\"/g, '') }]);
+                    setIsAuthReady(true);
+                    return;
+                }
+
+                // ECHTE FIREBASE-INITIALISIERUNG
+                const app = initializeApp(firebaseConfig);
+                const firestore = getFirestore(app);
+                const authInstance = getAuth(app);
+                setDb(firestore);
+
+                onAuthStateChanged(authInstance, (user) => {
+                    if (user) {
+                        setUserId(user.uid);
+                    } else {
+                        signInAnonymously(authInstance).then(userCredential => {
+                            setUserId(userCredential.user.uid);
+                        }).catch(error => 
+                        {
+                            console.error("Anonyme Anmeldung fehlgeschlagen:", error);
+                            setUserId('guest-auth-failed');
+                        }).finally(() => {
+                            setIsAuthReady(true);
+                        });
+                    }
+                });
+
+            }, [firestoreAvailable]);
+            // Firestore Listener
+            useEffect(() => {
+                if (!db || !userId || !firestoreAvailable || !isAuthReady) return;
+
+                // 1. Nachrichten-Listener (Privat)
+                const messagesQuery = query(collection(db, getCollectionPaths('messages', userId)));
+                const unsubscribeMessages = onSnapshot(messagesQuery, 
+                (snapshot) => {
+                    const loadedMessages = snapshot.docs.map(doc => ({
+                        id: doc.id, ...doc.data(),
+                        timestamp: doc.data().timestamp ? doc.data().timestamp.toDate() : new Date()
+                    })).sort((a, b) => a.timestamp - b.timestamp);
+                    
+                    if (loadedMessages.length === 0) {
+                        setMessages([{ role: 'agent', content: SystemInstructions.split('START-PROMPT:')[1].trim().replace(/\"/g, '') }]);
+                    } else {
+                        setMessages(loadedMessages);
+                    }
+                }, (error) => {
+                    console.error("Fehler beim Abrufen der Nachrichten:", error);
+                });
+
+                // 2. Karteikarten-Listener (Privat)
+                const flashcardsRef = doc(db, getCollectionPaths('flashcards', userId), 'user_cards');
+                const unsubscribeFlashcards = onSnapshot(flashcardsRef, (docSnap) => {
+                    if (docSnap.exists()) {
+                        try {
+                            setFlashcards(JSON.parse(docSnap.data().cards));
+                        } catch (e) {
+                            console.error("Fehler beim Parsen der Karteikarten:", e);
+                            setFlashcards([]);
+                        }
+                    } else {
+                        setFlashcards([]);
+                    }
+                }, (error) => {
+                    console.error("Fehler beim 
+                    Abrufen der privaten Karteikarten:", error);
+                });
+                // 3. Öffentliche Lernsets Listener (Öffentlich)
+                const publicSetsQuery = query(collection(db, getCollectionPaths(null, null, true)));
+                const unsubscribePublicSets = onSnapshot(publicSetsQuery, (snapshot) => {
+                    const loadedSets = snapshot.docs.map(doc => ({
+                        id: doc.id, ...doc.data(),
+                        createdAt: doc.data().createdAt ? doc.data().createdAt.toDate() : new Date()
+                    })).sort((a, b) => b.createdAt - a.createdAt); // Neueste zuerst
+                    
+                    setPublicSets(loadedSets);
+                }, (error) => {
+                    console.error("Fehler beim Abrufen der öffentlichen Sets:", 
+                    error);
+                });
+                return () => {
+                    unsubscribeMessages();
+                    unsubscribeFlashcards();
+                    unsubscribePublicSets();
+                };
+            }, [db, userId, firestoreAvailable, isAuthReady]);
+            
+            // Scrollen zum Ende des Chats
+            useEffect(() => {
+                if (chatEndRef.current) {
+                    chatEndRef.current.scrollIntoView({ behavior: "smooth" });
+                }
+            }, [messages]);
+            const Sidebar = () => (
+                <div className="w-full md:w-1/3 p-6 bg-white border-r border-gray-200 overflow-y-auto hidden md:block">
+                    <h2 className="text-xl font-bold text-gray-800 mb-4 flex items-center">
+                        <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6 mr-2 text-blue-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 6.253v13M18.12 17.258l-5.06-2.53a1 1 0 010-1.78l5.06-2.53a1 1 0 011.055.207l2.843 2.843a1 1 0 01.207 1.055l-2.53 5.06a1 1 0 01-1.78 0zM12 6.253L5.88 3.195a1 1 0 00-1.055-.207l-2.843 2.843a1 1 0 00-.207 1.055l2.53 5.06a1 1 0 001.78 0l2.53-5.06z" />
+                        </svg>
+                        Lern-Dashboard
+                    </h2>
+                    
+                    <div className="mb-6 p-4 bg-blue-50 rounded-lg shadow-inner">
+                        <h3 className="font-semibold text-blue-700 mb-2">Mein Bereich (Privat)</h3>
+                        <p className="text-sm text-gray-700">Karteikarten gesamt: <span className="font-bold">{flashcards.length}</span></p>
+                        <p className="text-sm text-gray-700">Deine ID: <span className="text-xs break-all font-mono text-gray-900">{userId ||
+                        'Wird geladen...'}</span></p>
+                        <button 
+                            onClick={publishFlashcards} 
+                            className={`mt-3 w-full p-2 text-white font-semibold rounded-lg text-sm transition ${flashcards.length > 0 ?
+                            'bg-green-500 hover:bg-green-600' : 'bg-gray-400 cursor-not-allowed'}`}
+                            disabled={flashcards.length === 0}
+                        >
+                            {flashcards.length > 0 ?
+                            'Aktuelles Set teilen' : 'Zuerst Karteikarten erstellen'}
+                        </button>
+                    </div>
+
+                    <h3 className="font-semibold text-gray-800 mb-3 border-b pb-1">Öffentliche Lernsets</h3>
+                    <div className="space-y-3 max-h-[calc(100vh-450px)] overflow-y-auto">
+                        {publicSets.length === 0 ?
+                        (
+                            <p className="text-sm text-gray-500 italic">Noch keine öffentlichen Sets verfügbar.</p>
+                        ) : (
+                            publicSets.map((set) => (
+                                <div key={set.id} className="p-3 bg-white border border-gray-200 rounded-lg shadow-sm">
+                                    <p className="font-medium text-sm text-blue-600 truncate">{set.title}</p>
+                                    <p className="text-xs text-gray-600">
+                                        {set.card_count} Karten | Ersteller: {set.creator_short}
+                                    </p>
+                                    <button 
+                                        onClick={() => importPublicSet(set)}
+                                        className="mt-2 text-xs py-1 px-3 bg-indigo-100 text-indigo-700 rounded-full hover:bg-indigo-200 transition"
+                                    >
+                                        Importieren
+                                    </button>
+                                </div>
+                            ))
+                        )}
+                    </div>
+                    
+                    <h3 className="font-semibold text-gray-800 mt-6 mb-3 border-b pb-1">Meine Karteikarten (Vorschau)</h3>
+                    <div 
+                    className="space-y-3 max-h-[calc(100vh-700px)] overflow-y-auto">
+                        {flashcards.slice(0, 5).map((card, index) => (
+                            <div key={card.id ||
+                            index} className="p-2 bg-gray-50 border border-gray-200 rounded-md">
+                                <p className="font-medium text-xs text-gray-700 truncate">
+                                    F: {card.front}
+                                </p>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            );
+            const ChatMessage = ({ message }) => (
+                <div className={`flex w-full mt-4 ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                    <div className={`max-w-4/5 md:max-w-3/5 p-4 rounded-xl shadow-lg ${message.role === 'user' ? 'bg-blue-600 text-white rounded-br-none' : 'bg-white text-gray-800 rounded-tl-none border border-gray-100'}`}>
+                        {message.role === 'agent' ? (
+                            <>
+                                <MarkdownRenderer content={message.content} />
+                                {message.sources && message.sources.length > 0 && (
+                                    <div className="mt-2 pt-2 border-t border-gray-200 text-xs text-gray-500">
+                                        <strong>Quellen:</strong>
+                                        {message.sources.slice(0, 2).map((source, index) => (
+                                            <p key={index}><a href={source.uri} target="_blank" className="underline hover:text-blue-600">{source.title}</a></p>
+                                        ))}
+                                    </div>
+                                )}
+                            </>
+                        ) : (
+                            <p className="text-sm">{message.content}</p>
+                        )}
+                    </div>
+                </div>
+            );
+            if (!isAuthReady) {
+                return (
+                    <div className="flex items-center justify-center w-full h-full text-blue-600">
+                        <p>Lade Kogni-Master ...</p>
+                        {/* Simuliere einen Spinner */}
+                        <svg className="animate-spin ml-3 h-5 w-5 text-blue-600" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                            <path className="opacity-75" fill="currentColor" d="M4 
+                            12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                        </svg>
+                    </div>
+                );
+            }
+
+            return (
+                <div id="kogni-master-app" className="flex h-screen w-full">
+                    <Sidebar />
+                    <div className="flex flex-col w-full md:w-2/3 bg-gray-50">
+                        {/* Chat-Bereich */}
+                        <div className="flex-1 overflow-y-auto p-6 space-y-4">
+                            {messages.map((msg, index) => (
+                                <ChatMessage key={index} message={msg} />
+                            ))}
+                            <div ref={chatEndRef} />
+                        </div>
+
+                        {/* Eingabe-Bereich */}
+                        <div className="p-4 bg-white border-t border-gray-200 shadow-xl">
+                            <form onSubmit={handleSendMessage} className="flex">
+                                <input
+                                    type="text"
+                                    value={input}
+                                    onChange={(e) => setInput(e.target.value)}
+                                    placeholder={isLoading ?
+                                    "KI-Agent arbeitet..." : "Gib dein Lernmaterial oder eine Frage ein (z.B. 'Definition der Fotosynthese' oder 'Quiz mich!')"}
+                                    className="flex-1 p-3 border border-gray-300 rounded-l-xl focus:ring-blue-500 focus:border-blue-500"
+                                    disabled={isLoading}
+                                />
+                                <button
+                                    type="submit"
+                                    className={`px-6 py-3 text-white font-semibold rounded-r-xl transition duration-200 flex items-center justify-center ${isLoading ?
+                                    'bg-blue-400 cursor-not-allowed' : 'bg-blue-600 hover:bg-blue-700'}`}
+                                    disabled={isLoading}
+                                >
+                                    {isLoading ?
+                                    (
+                                        <svg className="animate-spin h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                                            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" 
+                                            strokeWidth="4"></circle>
+                                            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                                        </svg>
+                                    ) : (
+                                        <>
+                                            Senden
+                                            <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 ml-2" viewBox="0 0 20 20" fill="currentColor">
+                                                <path d="M10.894 2.553a1 1 0 00-1.788 0l-7 14a1 1 0 00.183.38l.183.38 7 14a1 1 0 001.788 0l7-14a1 1 0 00-.183-.38l-.183-.38-7-14z" />
+                                            </svg>
+                                        </>
+                                    )}
+                                </button>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+    </script>
+</body>
+</html>
