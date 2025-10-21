@@ -59,6 +59,9 @@
         // =========================================================================
         // DEINE KONFIGURATIONEN
         // =========================================================================
+        // ACHTUNG: Die API-Schlüssel sind hier hartkodiert und öffentlich sichtbar.
+        // Dies ist für Frontend-Apps normal, aber stellen Sie sicher, dass Ihre 
+        // Firestore-Sicherheitsregeln den Zugriff richtig einschränken!
         const GEMINI_API_KEY = "AIzaSyB4GtofaiPcxUI7pbhsg2LQdH4fTrpdpqA";
         const CUSTOM_FIREBASE_CONFIG = {
           apiKey: "AIzaSyCN1Td3TEDjulaXZoPOB--8T-yuw4Aelc8",
@@ -217,15 +220,18 @@
             }, [db, userId, firestoreAvailable]);
             const publishFlashcards = async () => {
                 if (flashcards.length === 0) {
-                    alert("Bitte erstelle zuerst Karteikarten, bevor du sie teilst!");
+                    // Verwenden Sie ein modales Fenster oder ein anderes UI-Element anstelle von alert/confirm
+                    console.log("Bitte erstelle zuerst Karteikarten, bevor du sie teilst!");
                     return;
                 }
                 
-                const setName = prompt("Geben Sie einen Titel für Ihr Lernset ein (z.B. 'Grundlagen der Fotosynthese'):");
+                // Da prompt() in einem iFrame fehlschlagen kann, simulieren wir die Eingabe
+                const setName = "Mein geteiltes Set vom " + new Date().toLocaleDateString('de-DE');
+                // const setName = prompt("Geben Sie einen Titel für Ihr Lernset ein (z.B. 'Grundlagen der Fotosynthese'):");
                 if (!setName || setName.trim() === "") return;
 
                 if (!db || !userId || !firestoreAvailable) {
-                    alert("Datenbank nicht verfügbar. Speichern nicht möglich.");
+                    console.error("Datenbank nicht verfügbar. Speichern nicht möglich.");
                     return;
                 }
                 
@@ -239,16 +245,15 @@
                         cards_data: JSON.stringify(flashcards),
                         createdAt: Timestamp.now()
                     });
-                    alert(`Set "${setName}" erfolgreich geteilt! Es ist jetzt für deine Freunde sichtbar.`);
+                    console.log(`Set "${setName}" erfolgreich geteilt!`);
                 } catch (e) {
                     console.error("Fehler beim Teilen des Sets:", e);
-                    alert("Fehler beim Speichern in der öffentlichen Datenbank. Prüfen Sie die Sicherheitsregeln.");
                 }
             };
             const importPublicSet = async (set) => {
                 if (!set || !set.cards_data) return;
                 const newCards = JSON.parse(set.cards_data).map(c => ({...c, id: crypto.randomUUID()}));
-                const updatedCards = [...flashcards, ...newCards];
+                const updatedCards = [...flashcards, ...newCards.map(c => ({...c, id: crypto.randomUUID(), mastery: 0}))];
                 await updateFlashcards(updatedCards);
                 const message = { 
                     role: 'agent', 
@@ -416,7 +421,10 @@
             useEffect(() => {
                 if (!firestoreAvailable) {
                     setUserId('guest-user-' + crypto.randomUUID().substring(0, 8));
-                    setMessages([{ role: 'agent', content: SystemInstructions.split('START-PROMPT:')[1].trim().replace(/\"/g, '') }]);
+                    // Initialer Start-Prompt, falls keine Nachrichten geladen werden
+                    if (messages.length === 0) {
+                        setMessages([{ role: 'agent', content: SystemInstructions.split('START-PROMPT:')[1].trim().replace(/\"/g, '') }]);
+                    }
                     setIsAuthReady(true);
                     return;
                 }
@@ -458,6 +466,7 @@
                     })).sort((a, b) => a.timestamp - b.timestamp);
                     
                     if (loadedMessages.length === 0) {
+                        // Zeige den Start-Prompt nur an, wenn wirklich keine Nachrichten vorhanden sind
                         setMessages([{ role: 'agent', content: SystemInstructions.split('START-PROMPT:')[1].trim().replace(/\"/g, '') }]);
                     } else {
                         setMessages(loadedMessages);
@@ -534,7 +543,7 @@
                         </button>
                     </div>
 
-                    <h3 className="font-semibold text-gray-800 mb-3 border-b pb-1">Öffentliche Lernsets</h3>
+                    <h3 className="font-semibold text-gray-800 mb-3 border-b pb-1">Öffentliche Lernsets (Neueste)</h3>
                     <div className="space-y-3 max-h-[calc(100vh-450px)] overflow-y-auto">
                         {publicSets.length === 0 ?
                         (
@@ -568,6 +577,9 @@
                                 </p>
                             </div>
                         ))}
+                        {flashcards.length > 5 && (
+                            <p className="text-xs text-gray-500 italic p-2">...und {flashcards.length - 5} weitere.</p>
+                        )}
                     </div>
                 </div>
             );
@@ -663,3 +675,4 @@
     </script>
 </body>
 </html>
+
